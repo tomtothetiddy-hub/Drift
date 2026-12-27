@@ -7,7 +7,6 @@ use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
-use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -31,8 +30,6 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
-    /// A new version, and what is new in it.
-    Update,
     Switcher,
     Quick(Quick),
     Widget(Island),
@@ -138,6 +135,35 @@ pub enum Session {
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchTarget {
+    Window(isize),
+    Desktop,
+}
+
+impl SwitchTarget {
+    pub fn list(windows: &[os::wins::Win]) -> Vec<Self> {
+        windows.iter().map(|w| Self::Window(w.hwnd)).chain([Self::Desktop]).collect()
+    }
+
+    pub fn matches(self, st: &State, query: &str) -> bool {
+        use smooth_core::search::score;
+        let Some(title) = self.title(st) else { return false };
+        if query.is_empty() || score(query, title).is_some() {
+            return true;
+        }
+        let Self::Window(h) = self else { return false };
+        st.owner.get(&h).is_some_and(|id| score(query, &st.app_name(id)).is_some())
+    }
+
+    pub fn title(self, st: &State) -> Option<&str> {
+        match self {
+            Self::Window(h) => st.wins.iter().find(|w| w.hwnd == h).map(|w| w.title.as_str()),
+            Self::Desktop => Some(smooth_core::i18n::tr("Desktop")),
+        }
+    }
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -161,6 +187,7 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    SwitchTo(SwitchTarget),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -213,10 +240,6 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
-    ClaudeSetup,
-    /// Ask for a new version now.
-    LookForUpdate,
-    Update,
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -268,36 +291,6 @@ pub enum To {
     Sender,
     /// A thread of T3 Code.
     Thread(String),
-    Update,
-}
-
-/// What is known about new versions.
-#[derive(Clone, Debug, Default)]
-pub struct Update {
-    /// The newest one, which may be the one that is running.
-    pub release: Option<Release>,
-    pub stage: Stage,
-    /// When GitHub answered last, in local time.
-    pub looked: Option<i64>,
-}
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Stage {
-    #[default]
-    Rest,
-    Looking,
-    Fetching(f32),
-    /// In place; this copy is about to end.
-    Ready,
-    Failed(String),
-}
-impl Update {
-    /// A version newer than this one.
-    pub fn newer(&self) -> Option<&Release> {
-        self.release.as_ref().filter(|r| r.version > Version::own())
-    }
-    pub fn busy(&self) -> bool {
-        matches!(self.stage, Stage::Fetching(_) | Stage::Ready)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -395,7 +388,6 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
-    pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
@@ -415,15 +407,27 @@ pub struct State {
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
-    pub switch: Vec<isize>,
+    pub switch: Vec<SwitchTarget>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
-    pub claude_ready: bool,
     pub autostart: bool,
 }
 
 impl State {
+    pub fn begin_switch(&mut self) {
+        self.switch = SwitchTarget::list(&self.wins);
+        // Once all apps are minimized, cycle from Desktop so Alt+Tab returns to the first app.
+        self.selected = if self.wins.iter().all(|w| w.minimized) { self.wins.len() } else { 0 };
+        self.drafts.remove(&Field::Filter);
+    }
+
+    pub fn cycle_switch(&mut self, by: isize) {
+        if !self.switch.is_empty() {
+            self.selected = (self.selected as isize + by).rem_euclid(self.switch.len() as isize) as usize;
+        }
+    }
+
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -480,7 +484,6 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
-            update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
@@ -499,7 +502,6 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
-            claude_ready: false,
             autostart: false,
         }
     }
@@ -648,6 +650,36 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_is_last_across_monitors_and_reverse_tab_reaches_it_first() {
+        use SwitchTarget::*;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        st.begin_switch();
+        assert_eq!(st.switch, [Desktop]);
+        for hwnd in [1, 2] {
+            st.wins.push(os::wins::Win { hwnd, title: "Notes".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: hwnd });
+        }
+        st.begin_switch();
+        assert_eq!(st.switch, [Window(1), Window(2), Desktop]);
+        st.cycle_switch(-1);
+        assert_eq!(st.switch[st.selected], Desktop);
+        st.cycle_switch(1);
+        st.cycle_switch(1);
+        assert_eq!(st.switch[st.selected], Window(2));
+        let title = Desktop.title(&st).unwrap();
+        assert!(Desktop.matches(&st, title));
+        assert!(!Desktop.matches(&st, "notes"));
+        assert!(Window(1).matches(&st, "notes"));
+        st.wins.truncate(1);
+        st.begin_switch();
+        st.cycle_switch(1);
+        assert_eq!(st.switch[st.selected], Desktop);
+        st.wins[0].minimized = true;
+        st.begin_switch();
+        st.cycle_switch(1);
+        assert_eq!(st.switch[st.selected], Window(1));
+    }
+
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });

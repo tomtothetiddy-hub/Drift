@@ -110,7 +110,7 @@ pub fn text_cursor(on: bool) {
 }
 
 fn call_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
+    unsafe { RegisterWindowMessageW(w!("DriftShellCall")) }
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -215,8 +215,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
-pub const CLASS: PCWSTR = w!("SmoothShell");
-const HOST: PCWSTR = w!("SmoothShellHost");
+pub const CLASS: PCWSTR = w!("DriftShell");
+const HOST: PCWSTR = w!("DriftShellHost");
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -246,7 +246,6 @@ pub fn host() -> Result<isize> {
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
-        smooth_platform::clipboard::watch(id(h));
         Ok(id(h))
     }
 }
@@ -345,10 +344,6 @@ pub fn caret(h: isize, x: i32, y: i32, height: i32) {
     }
 }
 
-/// Whether an instance is running and has come far enough to be spoken to.
-pub fn there() -> bool {
-    unsafe { FindWindowW(HOST, &home()).is_ok() }
-}
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
     unsafe {

@@ -117,6 +117,18 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::SwitchTo(target) => {
+                self.end_switch();
+                match target {
+                    SwitchTarget::Window(h) => wins::activate(h),
+                    SwitchTarget::Desktop => {
+                        if let Err(e) = wins::show_desktop(&self.st.wins) {
+                            self.say(tr("Could not show the desktop"), &e.message());
+                        }
+                        self.after(Tick::Windows, 100);
+                    }
+                }
+            }
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
@@ -209,7 +221,9 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
-                let _ = self.to.notes.send(notify::Cmd::Clear);
+                if let Some(tx) = &self.to.notes {
+                    let _ = tx.send(notify::Cmd::Clear);
+                }
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
@@ -368,22 +382,6 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
-            Act::ClaudeSetup => {
-                match crate::install::claude_setup() {
-                    Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Err(e) => self.say(tr("That did not work"), &e),
-                }
-                self.st.claude_ready = crate::install::claude_ready();
-                self.dirty |= topic::VIEW | topic::LIMITS;
-            }
-            Act::LookForUpdate => self.look_for_update(),
-            Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
-                    self.st.update.stage = Stage::Fetching(0.0);
-                    self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
-                }
-            }
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
@@ -419,7 +417,9 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                if let Err(e) = wins::minimize(w[i]) {
+                    self.say(tr("Windows did not allow it"), &e.message());
+                }
             }
             Some(_) => {
                 self.close(false);
@@ -463,7 +463,9 @@ impl App {
     }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
-            let _ = self.to.notes.send(notify::Cmd::Remove(id));
+            if let Some(tx) = &self.to.notes {
+                let _ = tx.send(notify::Cmd::Remove(id));
+            }
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
@@ -569,7 +571,9 @@ impl App {
             Field::Limits => {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();
-                if from.starts_with("http://") {
+                if !smooth_platform::web::AVAILABLE && from.contains("://") {
+                    self.say("Online feeds are disabled in this build", "");
+                } else if from.starts_with("http://") {
                     self.say(tr("Only addresses that start with https:// work"), "");
                 } else if from.starts_with("https://") || std::path::Path::new(&from).is_file() {
                     clear(self);

@@ -146,8 +146,6 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
-    /// Ask GitHub for new versions.
-    pub updates: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -262,7 +260,7 @@ pub struct Games {
     pub exes: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
     pub github: String,
@@ -292,15 +290,14 @@ impl Default for General {
             language: Lang::Auto,
             name: String::new(),
             size: Size::Normal,
-            replace_taskbar: true,
-            win_key: true,
-            alt_tab: true,
-            media_keys: true,
-            clips_key: true,
+            replace_taskbar: false,
+            win_key: false,
+            alt_tab: false,
+            media_keys: false,
+            clips_key: false,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
         }
     }
 }
@@ -324,7 +321,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -345,7 +342,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: false, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -355,12 +352,12 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: false, all_apps: true }
     }
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: false, seconds: 6, agents: Agents::Off, shots: false, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -368,15 +365,9 @@ impl Default for Games {
         Self { step_aside: true, exes: vec![] }
     }
 }
-impl Default for Feeds {
-    fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
-    }
-}
-
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: false, codex: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -456,6 +447,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_sources_and_shell_takeover_are_opt_in() {
+        for c in [Config::default(), Config::parse("[general]\nname='Drift'"), Config::parse("invalid [")] {
+            let g = c.general;
+            assert!(!(g.replace_taskbar || g.win_key || g.alt_tab || g.media_keys || g.clips_key));
+            assert!(!(c.feeds.clipboard || c.home.notifications || c.alerts.shots || c.alerts.codes));
+            assert!(!(c.ai.t3 || c.ai.codex || c.search.recent));
+            assert_eq!(c.alerts.agents, Agents::Off);
+            assert!(!c.bar.order.contains(&Island::ScreenTime));
+        }
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

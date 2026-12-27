@@ -47,10 +47,15 @@ pub fn owner_program() -> Option<String> {
     let h = unsafe { GetClipboardOwner() }.ok()?;
     crate::util::process_path(crate::wins::pid(h))
 }
-/// Ask to be told, through `WM_CLIPBOARDUPDATE`, when the clipboard changes.
-pub fn watch(h: isize) {
+/// Receive clipboard change events only while local history is enabled.
+pub fn watch(h: isize, enabled: bool) -> Result<()> {
+    let h = crate::util::hwnd(h);
     unsafe {
-        let _ = AddClipboardFormatListener(crate::util::hwnd(h));
+        if enabled {
+            AddClipboardFormatListener(h)
+        } else {
+            RemoveClipboardFormatListener(h)
+        }
     }
 }
 

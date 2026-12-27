@@ -1,4 +1,4 @@
-//! Draws any view into a file, without touching the screen: `smooth --render home out.png`.
+//! Draws any view into a file, without touching the screen: `drift --render home out.png`.
 //! Used to look at the interface while working on it, and for the pictures in the docs.
 use crate::state::*;
 use crate::ui::*;
@@ -10,9 +10,7 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
-use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
@@ -101,15 +99,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
-        "update" | "updating" | "updated" | "stuck" => {
-            st.update = new_version(name != "updated");
-            match name {
-                "updating" => st.update.stage = Stage::Fetching(0.46),
-                "stuck" => st.update.stage = Stage::Failed(tr("What arrived is not what was published").into()),
-                _ => {}
-            }
-            What::Update
-        }
         "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
             copy(st);
             if name.ends_with("pictures") {
@@ -133,14 +122,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
-        "about" => {
-            st.update = new_version(true);
-            What::Settings(Page::About)
-        }
-        "newer" => {
-            st.update = new_version(true);
-            What::Home
-        }
+        "about" => What::Settings(Page::About),
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
@@ -295,7 +277,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             ("pill-timer", Some(v)) => st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
-                st.switch.truncate(6);
+                st.switch = SwitchTarget::list(&st.wins[..st.wins.len().min(5)]);
             }
             ("search", _) if !value.is_empty() => {
                 st.drafts.insert(Field::Search, TextBox::new(value));
@@ -363,22 +345,6 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
     }
     let _ = std::fs::write(dir.join("layers.json"), serde_json::Value::Object(all).to_string());
     Ok(())
-}
-
-fn new_version(newer: bool) -> Update {
-    let own = Version::own();
-    let item = |t: &str| Note::Item(t.into());
-    let notes = vec![
-        Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
-        item("Windows can be moved to another screen by dragging their preview."),
-        Note::Head("Better".into()),
-        item("Alt+Tab lays windows out wider than tall."),
-        item("Notifications show the picture of whoever wrote."),
-    ];
-    let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
-    Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
@@ -547,7 +513,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.active = 21;
     st.attention.insert(61);
-    st.switch = st.wins.iter().map(|w| w.hwnd).collect();
+    st.switch = SwitchTarget::list(&st.wins);
     st.selected = 1;
     let mut cover = vec![];
     for y in 0..96u32 {

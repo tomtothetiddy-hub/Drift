@@ -20,7 +20,22 @@ pub mod taskbar;
 pub mod tray;
 pub mod util;
 pub mod wallpaper;
+#[cfg(feature = "online-feeds")]
 pub mod web;
+#[cfg(not(feature = "online-feeds"))]
+pub mod web {
+    pub const AVAILABLE: bool = false;
+
+    // Fail closed even if a new caller forgets to check availability.
+    pub fn get(_: &str) -> windows::core::Result<String> {
+        Err(windows::Win32::Foundation::E_ACCESSDENIED.into())
+    }
+
+    #[test]
+    fn offline_build_denies_even_explicit_requests() {
+        assert_eq!(get("https://example.invalid").unwrap_err().code(), windows::Win32::Foundation::E_ACCESSDENIED);
+    }
+}
 pub mod wins;
 
 use std::sync::Arc;

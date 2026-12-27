@@ -372,6 +372,12 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
+    fn reverse_tab_cycles_from_the_end() {
+        let mut m = Machine::default();
+        let v = run(&mut m, &ALL, &[(VK_LSHIFT.0, true), (ALT, true), (TAB, true)]);
+        assert_eq!(v[2].key, Some(Key::Switch(true)));
+    }
+    #[test]
     fn alt_tab() {
         let mut m = Machine::default();
         let v = run(&mut m, &ALL, &[(ALT, true), (TAB, true)]);

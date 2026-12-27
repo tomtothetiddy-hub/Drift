@@ -193,6 +193,8 @@ unsafe fn lend_tasks(h: HWND) {
 }
 
 const RAISE: usize = 1;
+// Shell.ToggleDesktop sends this menu command to the first Shell_TrayWnd on Windows 11.
+const TOGGLE_DESKTOP: usize = 407;
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -253,6 +255,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 PostQuitMessage(0);
                 LRESULT(0)
             }
+            WM_COMMAND if w.0 == TOGGLE_DESKTOP && l.0 == 0 => forward(m, w, l),
             // Everything else that programs ask of the taskbar goes to the real one.
             _ if m >= WM_USER => forward(m, w, l),
             _ => DefWindowProcW(h, m, w, l),

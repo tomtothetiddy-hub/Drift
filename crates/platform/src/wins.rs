@@ -291,12 +291,41 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
-pub fn minimize(h: isize) {
-    unsafe {
-        // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
-        if !ShowWindowAsync(hwnd(h), SW_MINIMIZE).as_bool() {
-            let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+/// Let Explorer group the windows as for Win+D, including its group restore.
+pub fn show_desktop(windows: &[Win]) -> Result<()> {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    show_desktop_with(windows, || unsafe {
+        let shell: IShellDispatch4 = CoCreateInstance(&Shell, None, CLSCTX_ALL)?;
+        shell.ToggleDesktop()
+    })
+}
+
+fn show_desktop_with(windows: &[Win], toggle: impl FnOnce() -> Result<()>) -> Result<()> {
+    // Recheck at selection time. Toggling an already clear desktop would bring everything back.
+    let visible = |w: &Win| unsafe { IsWindowVisible(hwnd(w.hwnd)).as_bool() && !IsIconic(hwnd(w.hwnd)).as_bool() };
+    if !windows.iter().any(visible) || toggle().is_ok() {
+        return Ok(());
+    }
+
+    // Shell automation may be unavailable. Keep the foreground app until last in that case.
+    let mut failure = None;
+    for w in windows.iter().rev().filter(|w| visible(w)) {
+        if let Err(e) = minimize(w.hwnd) {
+            if exists(w.hwnd) {
+                failure.get_or_insert(e);
+            }
         }
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+pub fn minimize(h: isize) -> Result<()> {
+    unsafe {
+        // A program that runs as administrator may still accept its system menu command.
+        if !ShowWindowAsync(hwnd(h), SW_MINIMIZE).as_bool() {
+            PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0))?;
+        }
+        Ok(())
     }
 }
 pub fn close(h: isize) {
@@ -549,6 +578,43 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_groups_windows_and_only_minimizes_individually_on_shell_failure() {
+        // Exercise the Win32 path with disposable, offscreen windows. Never enumerate the user's desktop here.
+        struct TestWindow(HWND);
+        impl Drop for TestWindow {
+            fn drop(&mut self) {
+                unsafe { DestroyWindow(self.0).unwrap() }
+            }
+        }
+        let create = || unsafe {
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP, -30000, -30000, 1, 1, None, None, None, None).unwrap();
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            TestWindow(h)
+        };
+        let (a, b, other) = (create(), create(), create());
+        let app = |h, monitor| Win { hwnd: id(h), title: String::new(), aumid: String::new(), exe: String::new(), pid: std::process::id(), minimized: false, monitor };
+        let apps = [app(a.0, 1), app(b.0, 2)];
+        let mut called = false;
+        show_desktop_with(&apps, || {
+            called = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(called);
+        unsafe { assert!(!IsIconic(a.0).as_bool() && !IsIconic(b.0).as_bool()) }
+        show_desktop_with(&apps, || Err(Error::from(E_FAIL))).unwrap();
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            }
+            assert!(IsIconic(a.0).as_bool() && IsIconic(b.0).as_bool());
+            assert!(!IsIconic(other.0).as_bool());
+        }
+        show_desktop_with(&apps, || panic!("Desktop is already visible")).unwrap();
+    }
 
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {
