@@ -18,6 +18,18 @@ From PowerShell in the portable folder, use these commands if needed.
 - `./drift.exe --quit` closes the running copy.
 - `./drift.exe --restore` restores a hidden taskbar after a problem. Quit Drift first.
 
+## Screenshots
+
+Go to **Settings → Shortcuts → Screenshot**. Use **Try it** or turn on **Override Print Screen** to freeze every connected display. The override applies to plain Print Screen while Drift handles keyboard input. Modified shortcuts and game mode keep their existing behavior. Turning it off releases the key immediately. Drift does not change Windows or OneDrive settings.
+
+- Drag a box to copy, or annotate first. Right-click or press **S** to return to Select, then drag and release. Press **Enter** to copy all screens. **Esc** discards the capture.
+- Use **P** for the pen, **A** for arrows, **R** for boxes, **O** for ovals, **T** for text and **N** for numbered steps. Click to start a label and press Enter to finish typing.
+- The editor stores marks as separate objects until you copy. Select **Move** (**V**) and drag an object, or **Ctrl+drag** from any tool. **Delete** removes the selected object. Moving a blur or redaction reveals the original pixels and applies the effect at its destination.
+- Use **H** for highlight, **B** for blur, **M** for pixelation and **X** for solid redaction. Use solid redaction to conceal sensitive information. Blur and pixelation can leave details visible.
+- Press **1–7** for colors, click the width button to change size and use **Ctrl+Z** or **Ctrl+Y** to undo or redo. **Tab** hides or shows the toolbar.
+- **Also save PNG** or **Ctrl+S** opens a Save As dialog after the next capture. By default the selection goes to the clipboard. Clipboard history, if enabled, can retain it.
+- A shutter click and a six-second thumbnail confirm a successful copy. Click the thumbnail to view that capture in memory, even if the clipboard changes. Scroll to zoom, drag to pan, right-click to reset, press **Ctrl+S** to save or **Esc** to close.
+
 ## Privacy and differences from Smooth
 
 - This build omits the HTTP client, update checks, downloaded executables, Claude status-line commands and installer. Weather, remote calendars, GitHub contributions and remote AI feeds are unavailable. Only the development checkout uses Git to review Smooth updates.

@@ -1169,13 +1169,14 @@ impl App {
     pub fn take_over(&mut self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
+        keys::PRINT_SCREEN.store(on && g.print_screen, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
         keys::ALT_TAB.store(on && g.alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
-        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
+        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || g.print_screen || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1855,7 +1856,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.print_screen, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

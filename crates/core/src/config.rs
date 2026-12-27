@@ -139,6 +139,8 @@ pub struct General {
     pub size: Size,
     pub replace_taskbar: bool,
     pub win_key: bool,
+    /// Intercept bare Print Screen while this shell owns the keyboard.
+    pub print_screen: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
@@ -292,6 +294,7 @@ impl Default for General {
             size: Size::Normal,
             replace_taskbar: false,
             win_key: false,
+            print_screen: false,
             alt_tab: false,
             media_keys: false,
             clips_key: false,
@@ -451,7 +454,7 @@ mod tests {
     fn private_sources_and_shell_takeover_are_opt_in() {
         for c in [Config::default(), Config::parse("[general]\nname='Drift'"), Config::parse("invalid [")] {
             let g = c.general;
-            assert!(!(g.replace_taskbar || g.win_key || g.alt_tab || g.media_keys || g.clips_key));
+            assert!(!(g.replace_taskbar || g.win_key || g.alt_tab || g.media_keys || g.clips_key || g.print_screen));
             assert!(!(c.feeds.clipboard || c.home.notifications || c.alerts.shots || c.alerts.codes));
             assert!(!(c.ai.t3 || c.ai.codex || c.search.recent));
             assert_eq!(c.alerts.agents, Agents::Off);

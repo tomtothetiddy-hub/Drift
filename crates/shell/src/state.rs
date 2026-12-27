@@ -240,6 +240,7 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    Capture,
     ColorPicker,
     Quit,
     RestartExplorer,

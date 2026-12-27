@@ -329,6 +329,9 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Keys => {
+            l.section(tr("Screenshot"));
+            l.toggle(tr("Override Print Screen"), tr("Use Drift instead of Windows or OneDrive"), cfg.general.print_screen, |c| c.general.print_screen ^= true);
+            l.button(tr("Capture a region"), tr("Freeze the screen, annotate, then drag to copy"), tr("Try it"), Act::Capture);
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);

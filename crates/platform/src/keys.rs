@@ -15,6 +15,7 @@ pub enum Key {
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
+    Capture,
     Quick,
     Tray,
     Search,
@@ -31,6 +32,7 @@ pub enum Key {
     Mute,
 }
 
+pub static PRINT_SCREEN: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
@@ -40,6 +42,11 @@ pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
+
+/// A region can take much longer to annotate than the clipboard recognition window.
+pub fn note_snip() {
+    SNIP.store(unsafe { GetTickCount64() }, Relaxed);
+}
 
 /// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
 pub fn since_snip() -> Option<u64> {
@@ -80,6 +87,7 @@ struct On {
     volume: bool,
     clips: bool,
     switching: bool,
+    print_screen: bool,
 }
 
 /// The modifiers as Windows sees them.
@@ -103,6 +111,7 @@ impl Machine {
         self.alt &= h.alt;
         self.shift &= h.shift;
         if !h.ctrl {
+            self.down[VK_CONTROL.0 as usize] = false;
             self.down[VK_LCONTROL.0 as usize] = false;
             self.down[VK_RCONTROL.0 as usize] = false;
         }
@@ -169,6 +178,10 @@ impl Machine {
             }
             _ => {}
         }
+        // Never take modified Print Screen shortcuts (e.g. ShareX GIF or Alt+Print Screen).
+        if v == VK_SNAPSHOT && on.print_screen && !self.win && !self.alt && !self.shift && ![VK_CONTROL, VK_LCONTROL, VK_RCONTROL].iter().any(|key| self.down[key.0 as usize]) {
+            return Verdict { swallow: true, key: (down && !was).then_some(Key::Capture), mask: false };
+        }
         if on.volume && !self.win {
             let k = match v {
                 VK_VOLUME_UP => Some(Key::VolumeUp),
@@ -196,7 +209,6 @@ impl Machine {
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
-                    // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
                     _ => None,
                 };
@@ -246,7 +258,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-                let on = On { win: WIN.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
+                let on = On {
+                    win: WIN.load(Relaxed),
+                    alt_tab: ALT_TAB.load(Relaxed),
+                    volume: VOLUME.load(Relaxed),
+                    clips: CLIPS.load(Relaxed),
+                    switching: SWITCHING.load(Relaxed),
+                    print_screen: PRINT_SCREEN.load(Relaxed),
+                };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
@@ -324,7 +343,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
+    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false, print_screen: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
     }
@@ -413,8 +432,26 @@ mod tests {
         assert_eq!(m.step(0x41, true, &ALL), Verdict::default(), "just the letter a");
     }
     #[test]
+    fn only_take_requested_capture_keys_once() {
+        let snap = VK_SNAPSHOT.0;
+        let press = [(snap, true), (snap, true), (snap, false)];
+        let mut m = Machine::default();
+        assert!(run(&mut m, &ALL, &press).iter().all(|v| *v == Verdict::default()));
+        let on = On { print_screen: true, win: false, ..ALL };
+        let seen = run(&mut m, &on, &press);
+        assert!(seen.iter().all(|v| v.swallow));
+        assert_eq!(seen.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Capture]);
+        for modifier in [ALT, LWIN, VK_LSHIFT.0, VK_RCONTROL.0] {
+            let seen = run(&mut m, &on, &[(modifier, true), (snap, true), (snap, false), (modifier, false)]);
+            assert!(!seen[1].swallow && !seen[2].swallow);
+        }
+        let chord = [(LWIN, true), (VK_LSHIFT.0, true), (VK_S.0, true), (VK_S.0, false), (VK_LSHIFT.0, false), (LWIN, false)];
+        assert!(!run(&mut m, &ALL, &chord)[2].swallow);
+        assert!(!run(&mut m, &on, &chord)[2].swallow);
+    }
+    #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false, print_screen: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
