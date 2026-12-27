@@ -34,6 +34,8 @@ pub enum Key {
 
 pub static PRINT_SCREEN: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
+/// Win+number, Win+A/B/S/Q. A tap of Win can still open Start in a borderless game.
+pub static WIN_CHORDS: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
@@ -83,6 +85,7 @@ struct Verdict {
 }
 struct On {
     win: bool,
+    win_chords: bool,
     alt_tab: bool,
     volume: bool,
     clips: bool,
@@ -138,6 +141,7 @@ impl Machine {
     fn decide(&mut self, vk: u16, down: bool, was: bool, on: &On) -> Verdict {
         let v = VIRTUAL_KEY(vk);
         let mut out = Verdict::default();
+        let ctrl = [VK_CONTROL, VK_LCONTROL, VK_RCONTROL].iter().any(|key| self.down[key.0 as usize]);
         match v {
             VK_LWIN | VK_RWIN => {
                 if down {
@@ -146,7 +150,8 @@ impl Machine {
                     }
                 } else {
                     self.win = false;
-                    if !self.used && (on.win || self.kept) {
+                    let tap = on.win && (on.win_chords || (was && !self.alt && !self.shift && !ctrl));
+                    if !self.used && (tap || self.kept) {
                         out.mask = true;
                         if !self.kept {
                             out.key = Some(Key::Win);
@@ -178,7 +183,6 @@ impl Machine {
             }
             _ => {}
         }
-        let ctrl = [VK_CONTROL, VK_LCONTROL, VK_RCONTROL].iter().any(|key| self.down[key.0 as usize]);
         // Never take modified Print Screen shortcuts (e.g. ShareX GIF or Alt+Print Screen).
         if v == VK_SNAPSHOT && on.print_screen && !self.win && !self.alt && !self.shift && !ctrl {
             return Verdict { swallow: true, key: (down && !was).then_some(Key::Capture), mask: false };
@@ -207,7 +211,7 @@ impl Machine {
                 let k = match vk {
                     0x53 if on.print_screen && self.shift => Some(Key::Capture),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
-                    _ if !on.win => None,
+                    _ if !on.win_chords => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
@@ -262,6 +266,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let on = On {
                     win: WIN.load(Relaxed),
+                    win_chords: WIN_CHORDS.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
@@ -345,7 +350,8 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false, print_screen: false };
+    const ALL: On = On { win: true, win_chords: true, alt_tab: true, volume: true, clips: true, switching: false, print_screen: false };
+    const OFF: On = On { win: false, win_chords: false, alt_tab: false, volume: false, clips: false, switching: false, print_screen: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
     }
@@ -378,7 +384,7 @@ mod tests {
         const V: u16 = 0x56;
         let press = [(LWIN, true), (V, true), (V, true), (V, false), (LWIN, false)];
         // With and without the Windows key itself; neither opens the Start menu of Windows afterwards.
-        for on in [ALL, On { win: false, ..ALL }] {
+        for on in [ALL, On { clips: true, ..OFF }] {
             let v = run(&mut Machine::default(), &on, &press);
             assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Clips) });
             assert_eq!((v[2].key, v[2].swallow, v[3].swallow), (None, true, true));
@@ -389,7 +395,7 @@ mod tests {
             assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
         }
         // Nothing else is touched when only this is on.
-        let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
+        let v = run(&mut Machine::default(), &On { clips: true, ..OFF }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
@@ -439,7 +445,7 @@ mod tests {
         let press = [(snap, true), (snap, true), (snap, false)];
         let mut m = Machine::default();
         assert!(run(&mut m, &ALL, &press).iter().all(|v| *v == Verdict::default()));
-        let on = On { print_screen: true, win: false, ..ALL };
+        let on = On { print_screen: true, ..OFF };
         let seen = run(&mut m, &on, &press);
         assert!(seen.iter().all(|v| v.swallow));
         assert_eq!(seen.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Capture]);
@@ -452,7 +458,7 @@ mod tests {
     fn win_shift_s_follows_the_screenshot_toggle() {
         let s = VK_S.0;
         for win in [false, true] {
-            let on = On { print_screen: true, win, ..ALL };
+            let on = On { print_screen: true, win, win_chords: win, ..ALL };
             let off = On { print_screen: false, ..on };
             for (w, shift) in [(LWIN, VK_LSHIFT.0), (VK_RWIN.0, VK_RSHIFT.0)] {
                 let chord = [(w, true), (shift, true), (s, true), (s, true), (s, false), (shift, false), (w, false)];
@@ -472,8 +478,30 @@ mod tests {
         }
     }
     #[test]
+    fn borderless_start_takes_only_a_windows_key_tap() {
+        for w in [LWIN, VK_RWIN.0] {
+            let on = On { win: true, ..OFF };
+            let mut m = Machine::default();
+            let tap = run(&mut m, &on, &[(w, true), (w, true), (w, false)]);
+            assert_eq!(tap, [Verdict::default(), Verdict::default(), Verdict { mask: true, key: Some(Key::Win), swallow: false }]);
+            for key in [VK_1, VK_A, VK_B, VK_Q, VK_S, VK_V, VK_D, VK_TAB] {
+                let chord = [(w, true), (key.0, true), (key.0, false), (w, false)];
+                assert!(run(&mut m, &on, &chord).iter().all(|v| *v == Verdict::default()));
+            }
+            for key in [ALT, VK_LSHIFT.0, VK_RCONTROL.0] {
+                let chord = [(key, true), (w, true), (w, false), (key, false)];
+                assert!(run(&mut m, &on, &chord).iter().all(|v| *v == Verdict::default()));
+            }
+            let capture = [(w, true), (VK_LSHIFT.0, true), (VK_S.0, true), (VK_S.0, false), (VK_LSHIFT.0, false), (w, false)];
+            assert!(run(&mut m, &on, &capture).iter().all(|v| *v == Verdict::default()));
+            let v = run(&mut m, &On { print_screen: true, ..on }, &capture);
+            assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Capture]);
+            assert!(v[5].mask);
+        }
+    }
+    #[test]
     fn capture_only_leaves_game_input_and_desktop_shortcuts_alone() {
-        let on = On { win: false, alt_tab: false, volume: false, clips: false, switching: false, print_screen: true };
+        let on = On { print_screen: true, ..OFF };
         let mut m = Machine::default();
         for chord in [&[ALT, TAB][..], &[LWIN, VK_V.0], &[LWIN, VK_S.0], &[LWIN], &[VK_VOLUME_UP.0], &[VK_LSHIFT.0, VK_W.0, VK_S.0]] {
             for &key in chord {
@@ -495,8 +523,7 @@ mod tests {
     }
     #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false, print_screen: false };
-        let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
+        let v = run(&mut Machine::default(), &OFF, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
 }

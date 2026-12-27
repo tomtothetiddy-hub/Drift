@@ -144,6 +144,7 @@ pub enum Game {
 struct Shortcuts {
     capture: bool,
     win: bool,
+    win_chords: bool,
     alt_tab: bool,
     volume: bool,
     clips: bool,
@@ -155,7 +156,14 @@ fn shortcuts(cfg: &Config, run: Run, game: Option<Game>) -> Shortcuts {
     }
     let g = &cfg.general;
     let desktop = game.is_none();
-    Shortcuts { capture: g.print_screen, win: desktop && g.win_key, alt_tab: desktop && g.alt_tab, volume: desktop && g.media_keys, clips: desktop && g.clips_key && cfg.feeds.clipboard }
+    Shortcuts {
+        capture: g.print_screen,
+        win: g.win_key,
+        win_chords: desktop && g.win_key,
+        alt_tab: desktop && g.alt_tab,
+        volume: desktop && g.media_keys,
+        clips: desktop && g.clips_key && cfg.feeds.clipboard,
+    }
 }
 
 pub struct App {
@@ -184,8 +192,6 @@ pub struct App {
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
     pub last: (i32, i32),
-    /// Cursor position when the switcher opened; hover selection waits until it moves.
-    pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
@@ -292,7 +298,6 @@ impl App {
             hover: None,
             pointer: None,
             last: (0, 0),
-            switch_cursor: None,
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
@@ -857,7 +862,7 @@ impl App {
         match m {
             // A shortcut may already be in the queue when a game takes focus.
             Msg::Key(k) => {
-                if self.game.is_none() || (self.game == Some(Game::Borderless) && k == keys::Key::Capture) {
+                if self.game.is_none() || (self.game == Some(Game::Borderless) && matches!(k, keys::Key::Win | keys::Key::Capture)) {
                     self.key(k);
                 }
             }
@@ -1178,7 +1183,7 @@ impl App {
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
     pub fn start_over(&mut self) {
-        (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        (self.shown, self.hover, self.pointer, self.focus) = (Shown::default(), None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
@@ -1204,6 +1209,7 @@ impl App {
         let enabled = shortcuts(&self.st.cfg, self.run, self.game);
         keys::PRINT_SCREEN.store(enabled.capture, Relaxed);
         keys::WIN.store(enabled.win, Relaxed);
+        keys::WIN_CHORDS.store(enabled.win_chords, Relaxed);
         keys::ALT_TAB.store(enabled.alt_tab, Relaxed);
         keys::VOLUME.store(enabled.volume, Relaxed);
         keys::CLIPS.store(enabled.clips, Relaxed);
@@ -1324,7 +1330,7 @@ impl App {
         }
     }
 
-    /// Step aside on covered screens. Only borderless games can keep the screenshot shortcuts.
+    /// Borderless games can keep Start and capture. Exclusive games get the entire keyboard.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
@@ -1525,15 +1531,17 @@ impl App {
         self.st.monitor = monitor;
         self.focus = None;
         self.set_field(None);
-        if fresh {
-            self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
-        }
         if fresh || was {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
         if what != What::Switcher && !self.run.hands_off {
-            if let Some(h) = self.screen(monitor).map(|s| s.input) {
+            if let Some(s) = self.screen(monitor) {
+                // Start needs a visible input window before it can take focus from the game.
+                if self.game == Some(Game::Borderless) && what == What::Start {
+                    s.vanish(false);
+                }
+                let h = s.input;
                 let front = wins::foreground();
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
@@ -1621,12 +1629,17 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
         self.soft = false;
-        self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
         if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) && wins::exists(self.before) {
             wins::activate(self.before);
+        }
+        // A second tap can dismiss Start before the foreground change reaches look_around.
+        if self.game == Some(Game::Borderless) {
+            if let Some(s) = self.screen(p.monitor) {
+                s.vanish(true);
+            }
         }
         self.before = 0;
     }
@@ -2027,19 +2040,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn borderless_games_keep_only_opted_in_screenshots() {
+    fn borderless_games_keep_only_enabled_start_and_capture() {
         let mut cfg = Config::default();
-        cfg.general.win_key = true;
         cfg.general.alt_tab = true;
         cfg.general.clips_key = true;
         cfg.feeds.clipboard = true;
         cfg.general.media_keys = true;
         let run = Run::default();
         assert_eq!(shortcuts(&cfg, run, Some(Game::Borderless)), Shortcuts::default());
+        cfg.general.win_key = true;
+        assert_eq!(shortcuts(&cfg, run, Some(Game::Borderless)), Shortcuts { win: true, ..Default::default() });
         cfg.general.print_screen = true;
-        assert_eq!(shortcuts(&cfg, run, Some(Game::Borderless)), Shortcuts { capture: true, ..Default::default() });
+        assert_eq!(shortcuts(&cfg, run, Some(Game::Borderless)), Shortcuts { win: true, capture: true, ..Default::default() });
+        assert_eq!(shortcuts(&cfg, run, None), Shortcuts { capture: true, win: true, win_chords: true, alt_tab: true, volume: true, clips: true });
+        assert_eq!(shortcuts(&cfg, Run { hands_off: true, ..run }, Some(Game::Borderless)), Shortcuts::default());
         assert_eq!(shortcuts(&cfg, run, Some(Game::Exclusive)), Shortcuts::default());
         assert_eq!(shortcuts(&cfg, Run { trial: true, ..run }, Some(Game::Borderless)), Shortcuts::default());
-        assert_eq!(shortcuts(&cfg, run, None), Shortcuts { capture: true, win: true, alt_tab: true, volume: true, clips: true });
+        cfg.general.win_key = false;
+        assert_eq!(shortcuts(&cfg, run, Some(Game::Borderless)), Shortcuts { capture: true, ..Default::default() });
     }
 }

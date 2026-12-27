@@ -18,11 +18,11 @@ From PowerShell in the portable folder, use these commands if needed.
 - `./drift.exe --quit` closes the running copy.
 - `./drift.exe --restore` restores a hidden taskbar after a problem. Quit Drift first.
 
+With **Step aside for games** on, Drift hides the bar during fullscreen games. In a borderless game, tap **Win** to show the bar and Start on the game's monitor, then tap **Win** again to return to the game. This follows **Settings → Shortcuts → Windows key**. Enabled screenshot shortcuts also work in borderless games. Windows handles Alt+Tab and other shortcuts. When Windows reports exclusive Direct3D fullscreen, Drift releases the keyboard entirely.
+
 ## Screenshots
 
 Go to **Settings → Shortcuts → Screenshot**. Use **Try it** or turn on **Override Print Screen and Win+Shift+S** to freeze every connected display with either shortcut. This works even when the separate **Windows key** toggle is off. Modified Print Screen shortcuts keep their existing behavior. Turning the override off releases both shortcuts immediately. Drift does not change Windows or OneDrive settings.
-
-With **Step aside for games** on, Drift hides the bar in fullscreen games. In borderless games, only the enabled screenshot shortcuts stay active. Windows handles Alt+Tab and other shortcuts. When Windows reports exclusive Direct3D fullscreen, Drift releases the keyboard entirely.
 
 - Drag a box to copy, or annotate first. Right-click or press **S** to return to Select, then drag and release. Press **Enter** to copy all screens. **Esc** discards the capture.
 - Use **P** for the pen, **A** for arrows, **R** for boxes, **O** for ovals, **T** for text and **N** for numbered steps. Click to start a label and press Enter to finish typing.
