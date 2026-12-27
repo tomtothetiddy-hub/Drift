@@ -9,7 +9,15 @@ use objects::{History, Moving};
 mod toolbar;
 mod window;
 
+use crate::ui::g;
 use canvas::Canvas;
+use smooth_core::{
+    color::{Color, Palette},
+    i18n::tr,
+};
+use smooth_motion::{Animated, Motion};
+use std::time::Instant;
+
 use std::collections::VecDeque;
 use std::rc::Rc;
 use toolbar::Toolbar;
@@ -20,6 +28,19 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub use window::start;
+
+#[derive(Clone, Copy)]
+pub struct Style {
+    pub pal: Palette,
+    pub motion: Motion,
+    pub solid: bool,
+    pub size: f32,
+}
+
+fn hex(c: Color) -> u32 {
+    let byte = |v: f32| (v * 255.).round() as u32;
+    byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b)
+}
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 struct Area {
@@ -173,12 +194,12 @@ struct Editor {
     dirty: Area,
 }
 impl Editor {
-    fn new(image: Canvas, monitor: Area, scale: f32) -> Result<Self> {
+    fn new(image: Canvas, monitor: Area, scale: f32, style: Style) -> Result<Self> {
         let dirty = image.bounds;
         let frame = Canvas::new(dirty.w, dirty.h)?;
-        let frozen = Canvas::new(dirty.w, dirty.h)?;
+        let mut frozen = Canvas::new(dirty.w, dirty.h)?;
         image.paint_to(frozen.dc, dirty);
-        let bar = Toolbar::new(monitor, scale);
+        let bar = Toolbar::new(monitor, scale, style, &mut frozen);
         Ok(Self { frozen, moving: None, selected: None, image, frame, bar, tool: Select, color: 0, width: 4, save: false, hidden: false, hover: None, draft: None, history: History::default(), dirty })
     }
     fn dragging(&self) -> bool {
@@ -249,7 +270,7 @@ impl Editor {
         if let Some(a) = self.hit(p) {
             return self.action(a);
         }
-        if !self.hidden && self.bar.bounds.contains(p) {
+        if !self.hidden && self.bar.panel().contains(p) {
             return Outcome::Continue;
         }
         if self.typing() {
@@ -377,6 +398,9 @@ impl Editor {
         }
     }
     fn render(&mut self) -> Area {
+        if !self.hidden && !self.dragging() && self.bar.bounds.clip(self.dirty).valid() {
+            self.invalidate(self.bar.bounds);
+        }
         let r = std::mem::take(&mut self.dirty).clip(self.image.bounds);
         if !r.valid() {
             return r;
@@ -387,8 +411,8 @@ impl Editor {
             self.image.paint_to(self.frame.dc, r);
             if let Some(index) = self.selected {
                 let bounds = self.history.marks[index].extent(&self.image).pad(5);
-                self.frame.outline(bounds, 3, 0x10151c, false);
-                self.frame.outline(bounds, 1, 0x74e7ce, false);
+                self.frame.outline(bounds, 3, hex(self.bar.style.pal.solid), false);
+                self.frame.outline(bounds, 1, hex(self.bar.style.pal.accent), false);
             }
         }
         if let Some(m) = &mut self.draft {

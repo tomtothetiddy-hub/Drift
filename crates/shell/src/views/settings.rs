@@ -196,7 +196,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
-            l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.toggle(tr("Step aside for games"), tr("Hide Drift but keep enabled screenshot shortcuts in borderless games"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -330,7 +330,8 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Keys => {
             l.section(tr("Screenshot"));
-            l.toggle(tr("Override Print Screen"), tr("Use Drift instead of Windows or OneDrive"), cfg.general.print_screen, |c| c.general.print_screen ^= true);
+            l.toggle(tr("Override Print Screen and Win+Shift+S"), tr("Use Drift instead of Windows or OneDrive"), cfg.general.print_screen, |c| c.general.print_screen ^= true);
+            l.toggle(tr("Screenshot sound"), "", cfg.general.screenshot_sound, |c| c.general.screenshot_sound ^= true);
             l.button(tr("Capture a region"), tr("Freeze the screen, annotate, then drag to copy"), tr("Try it"), Act::Capture);
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);

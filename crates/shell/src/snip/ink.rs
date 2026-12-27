@@ -44,6 +44,28 @@ impl Graphics {
     }
 }
 impl Canvas {
+    pub fn round(&self, r: Area, radius: i32, c: Color) {
+        if !r.valid() || c.a <= 0. {
+            return;
+        }
+        let d = (radius * 2).min(r.w).min(r.h).max(1);
+        unsafe {
+            let g = Graphics::from(self.dc);
+            let mut path = null_mut();
+            gp::GdipCreatePath(gp::FillModeWinding, &mut path);
+            let (x, y) = (r.rect().right - d, r.rect().bottom - d);
+            for (left, top, angle) in [(r.x, r.y, 180.), (x, r.y, 270.), (x, y, 0.), (r.x, y, 90.)] {
+                gp::GdipAddPathArcI(path, left, top, d, d, angle, 90.);
+            }
+            gp::GdipClosePathFigure(path);
+            let mut brush = null_mut();
+            gp::GdipCreateSolidFill(hex(c) | (((c.a * 255.).round() as u32) << 24), &mut brush);
+            gp::GdipFillPath(g.0, brush.cast(), path);
+            gp::GdipDeleteBrush(brush.cast());
+            gp::GdipDeletePath(path);
+        }
+    }
+
     fn stroke(&self, color: u32, width: i32, paint: impl FnOnce(*mut gp::GpGraphics, *mut gp::GpPen)) {
         unsafe {
             let g = Graphics::from(self.dc);
@@ -80,19 +102,23 @@ impl Canvas {
         }
     }
     pub fn label(&self, r: Area, s: &str, px: i32, c: u32, center: bool) {
-        self.text(r, s, px, Some(c), center);
+        self.text(r, s, px, Some(c), center, false);
+    }
+    pub fn icon(&self, r: Area, glyph: char, px: i32, c: Color) {
+        self.text(r, &glyph.to_string(), px, Some(hex(c)), true, true);
     }
     pub fn text_width(&self, s: &str, px: i32) -> i32 {
-        self.text(area(0, 0, 32768, px * 2), s, px, None, false)
+        self.text(area(0, 0, 32768, px * 2), s, px, None, false, false)
     }
-    fn text(&self, r: Area, s: &str, px: i32, color: Option<u32>, center: bool) -> i32 {
+    fn text(&self, r: Area, s: &str, px: i32, color: Option<u32>, center: bool, icon: bool) -> i32 {
         unsafe {
             let g = Graphics::from(self.dc);
             let mut family = null_mut();
             let mut font = null_mut();
             let mut format = null_mut();
-            if gp::GdipCreateFontFamilyFromName(w!("Segoe UI Semibold"), null_mut(), &mut family) != gp::Ok {
-                gp::GdipCreateFontFamilyFromName(w!("Segoe UI"), null_mut(), &mut family);
+            let (name, fallback) = if icon { (w!("Segoe Fluent Icons"), w!("Segoe MDL2 Assets")) } else { (w!("Segoe UI Semibold"), w!("Segoe UI")) };
+            if gp::GdipCreateFontFamilyFromName(name, null_mut(), &mut family) != gp::Ok {
+                gp::GdipCreateFontFamilyFromName(fallback, null_mut(), &mut family);
             }
             gp::GdipCreateFont(family, px as f32, gp::FontStyleRegular.0, gp::UnitPixel, &mut font);
             gp::GdipCreateStringFormat(gp::StringFormatFlagsNoWrap.0, 0, &mut format);

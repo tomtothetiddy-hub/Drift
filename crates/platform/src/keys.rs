@@ -178,8 +178,9 @@ impl Machine {
             }
             _ => {}
         }
+        let ctrl = [VK_CONTROL, VK_LCONTROL, VK_RCONTROL].iter().any(|key| self.down[key.0 as usize]);
         // Never take modified Print Screen shortcuts (e.g. ShareX GIF or Alt+Print Screen).
-        if v == VK_SNAPSHOT && on.print_screen && !self.win && !self.alt && !self.shift && ![VK_CONTROL, VK_LCONTROL, VK_RCONTROL].iter().any(|key| self.down[key.0 as usize]) {
+        if v == VK_SNAPSHOT && on.print_screen && !self.win && !self.alt && !self.shift && !ctrl {
             return Verdict { swallow: true, key: (down && !was).then_some(Key::Capture), mask: false };
         }
         if on.volume && !self.win {
@@ -202,8 +203,9 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
         }
         if self.win {
-            if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
+            if !self.alt && !ctrl {
                 let k = match vk {
+                    0x53 if on.print_screen && self.shift => Some(Key::Capture),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
@@ -445,9 +447,51 @@ mod tests {
             let seen = run(&mut m, &on, &[(modifier, true), (snap, true), (snap, false), (modifier, false)]);
             assert!(!seen[1].swallow && !seen[2].swallow);
         }
-        let chord = [(LWIN, true), (VK_LSHIFT.0, true), (VK_S.0, true), (VK_S.0, false), (VK_LSHIFT.0, false), (LWIN, false)];
-        assert!(!run(&mut m, &ALL, &chord)[2].swallow);
-        assert!(!run(&mut m, &on, &chord)[2].swallow);
+    }
+    #[test]
+    fn win_shift_s_follows_the_screenshot_toggle() {
+        let s = VK_S.0;
+        for win in [false, true] {
+            let on = On { print_screen: true, win, ..ALL };
+            let off = On { print_screen: false, ..on };
+            for (w, shift) in [(LWIN, VK_LSHIFT.0), (VK_RWIN.0, VK_RSHIFT.0)] {
+                let chord = [(w, true), (shift, true), (s, true), (s, true), (s, false), (shift, false), (w, false)];
+                assert!(run(&mut Machine::default(), &off, &chord).iter().all(|v| *v == Verdict::default()));
+                let v = run(&mut Machine::default(), &on, &chord);
+                assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Capture]);
+                assert!(v[2..=4].iter().all(|v| v.swallow));
+                assert_eq!(v[6], Verdict { mask: true, ..Default::default() }, "Start must stay closed");
+            }
+            let search = run(&mut Machine::default(), &on, &[(LWIN, true), (s, true)]);
+            assert_eq!(search[1].key, win.then_some(Key::Search));
+            assert_eq!(search[1].swallow, win);
+            for extra in [ALT, VK_CONTROL.0, VK_LCONTROL.0, VK_RCONTROL.0] {
+                let v = run(&mut Machine::default(), &on, &[(extra, true), (VK_LSHIFT.0, true), (LWIN, true), (s, true), (s, false)]);
+                assert!(v.iter().all(|v| *v == Verdict::default()));
+            }
+        }
+    }
+    #[test]
+    fn capture_only_leaves_game_input_and_desktop_shortcuts_alone() {
+        let on = On { win: false, alt_tab: false, volume: false, clips: false, switching: false, print_screen: true };
+        let mut m = Machine::default();
+        for chord in [&[ALT, TAB][..], &[LWIN, VK_V.0], &[LWIN, VK_S.0], &[LWIN], &[VK_VOLUME_UP.0], &[VK_LSHIFT.0, VK_W.0, VK_S.0]] {
+            for &key in chord {
+                assert_eq!(m.step(key, true, &on), Verdict::default());
+            }
+            for &key in chord.iter().rev() {
+                assert_eq!(m.step(key, false, &on), Verdict::default());
+            }
+        }
+        for key in [VK_SNAPSHOT, VK_S] {
+            if key == VK_S {
+                run(&mut m, &on, &[(LWIN, true), (VK_LSHIFT.0, true)]);
+            }
+            assert_eq!(m.step(key.0, true, &on), Verdict { swallow: true, key: Some(Key::Capture), mask: false });
+            assert!(m.step(key.0, false, &ALL).swallow, "the editor taking focus must not leak a release");
+        }
+        assert_eq!(m.step(VK_LSHIFT.0, false, &ALL), Verdict::default());
+        assert_eq!(m.step(LWIN, false, &ALL), Verdict { mask: true, ..Default::default() });
     }
     #[test]
     fn everything_off_changes_nothing() {

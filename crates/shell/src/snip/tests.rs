@@ -1,5 +1,8 @@
 use super::*;
 
+pub(super) fn style() -> Style {
+    Style { pal: Palette::new(true, smooth_core::color::rgb(0x7ba2f8), 0.62), motion: Motion { reduced: true, ..Default::default() }, solid: false, size: 1. }
+}
 fn editor() -> Editor {
     let image = Canvas::new(1040, 490).unwrap();
     let bounds = image.bounds;
@@ -7,7 +10,7 @@ fn editor() -> Editor {
     for x in (0..1040).step_by(12) {
         image.panel(area(x, 180, 6, 220), 0, 0x516887);
     }
-    let mut e = Editor::new(image, bounds, 1.).unwrap();
+    let mut e = Editor::new(image, bounds, 1., style()).unwrap();
     e.render();
     e
 }
@@ -74,10 +77,11 @@ fn redaction_is_exact_and_survives_cropping() {
 }
 #[test]
 fn scaled_toolbar_stays_on_the_monitor_and_can_be_hidden() {
-    let bar = Toolbar::new(area(1920, 120, 1100, 720), 1.5);
+    let mut frozen = Canvas::new(3020, 840).unwrap();
+    let bar = Toolbar::new(area(1920, 120, 1100, 720), 1.5, style(), &mut frozen);
     assert!(bar.bounds.x >= 1920 && bar.bounds.rect().right <= 3020);
     let mut e = editor();
-    let p = point(e.bar.bounds.x + 166, e.bar.bounds.y + 25);
+    let p = point(e.bar.panel().x + 165, e.bar.panel().y + 38);
     assert_eq!(e.hit(p), Some(Action::Tool(Pen)));
     e.down(p);
     assert_eq!(e.tool, Pen);
@@ -86,6 +90,32 @@ fn scaled_toolbar_stays_on_the_monitor_and_can_be_hidden() {
     e.render();
     assert_eq!(e.image.crop(e.bar.bounds), e.frame.crop(e.bar.bounds));
 }
+#[test]
+fn animated_toolbar_tracks_its_hit_targets_and_settles() {
+    let mut e = editor();
+    let bounds = e.image.bounds;
+    let original = e.image.crop(bounds);
+    let mut theme = style();
+    theme.motion = Motion::default();
+    e.bar = Toolbar::new(bounds, 1., theme, &mut e.frozen);
+    let start = Instant::now();
+    let mut y = Vec::new();
+    for ms in [0, 80, 180, 1200] {
+        let now = start + std::time::Duration::from_millis(ms);
+        let running = e.bar.tick(now, Pen, Some(Action::Tool(Pen)));
+        let panel = e.bar.panel();
+        assert_eq!(e.hit(point(panel.x + 165, panel.y + 38)), Some(Action::Tool(Pen)));
+        y.push(panel.y);
+        assert_eq!(running, ms < 1200);
+        e.invalidate(e.bar.bounds);
+        e.render();
+    }
+    assert!(y[0] < y[3]);
+    e.key(VK_TAB, false, false);
+    e.render();
+    assert_eq!(e.frame.crop(bounds), original);
+}
+
 #[test]
 fn preview_is_separate_from_the_crop() {
     let mut e = editor();
@@ -109,7 +139,17 @@ fn preview_is_separate_from_the_crop() {
         drag(&mut e, Highlight, point(100, 213), point(235, 310));
         e.key(VK_SPACE, false, false);
         e.render();
-        smooth_platform::image::save_png(std::path::Path::new(&p), &e.frame.crop(e.frame.bounds)).unwrap();
+        let path = std::path::Path::new(&p);
+        smooth_platform::image::save_png(path, &e.frame.crop(e.frame.bounds)).unwrap();
+        let light = Style { pal: Palette::new(false, smooth_core::color::rgb(0x8056cc), 0.65), solid: true, ..style() };
+        e.bar = Toolbar::new(e.image.bounds, 1.25, light, &mut e.frozen);
+        e.action(Action::Tool(Pen));
+        e.action(Action::Save);
+        e.motion(point(e.bar.panel().x + 36, e.bar.panel().y + 50));
+        e.bar.tick(Instant::now(), e.tool, e.hover);
+        e.invalidate(e.image.bounds);
+        e.render();
+        smooth_platform::image::save_png(&path.with_extension("light.png"), &e.frame.crop(e.frame.bounds)).unwrap();
     }
 }
 

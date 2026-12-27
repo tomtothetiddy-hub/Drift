@@ -139,8 +139,9 @@ pub struct General {
     pub size: Size,
     pub replace_taskbar: bool,
     pub win_key: bool,
-    /// Intercept bare Print Screen while this shell owns the keyboard.
+    /// Intercept bare Print Screen and Win+Shift+S while this shell owns the keyboard.
     pub print_screen: bool,
+    pub screenshot_sound: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
@@ -295,6 +296,7 @@ impl Default for General {
             replace_taskbar: false,
             win_key: false,
             print_screen: false,
+            screenshot_sound: true,
             alt_tab: false,
             media_keys: false,
             clips_key: false,
@@ -460,6 +462,15 @@ mod tests {
             assert_eq!(c.alerts.agents, Agents::Off);
             assert!(!c.bar.order.contains(&Island::ScreenTime));
         }
+    }
+
+    #[test]
+    fn screenshots_keep_the_shutter_unless_muted() {
+        let mut c = Config::parse("[general]\nprint_screen = true");
+        assert!(c.general.screenshot_sound);
+        c.general.screenshot_sound = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.general.screenshot_sound && saved.general.print_screen);
     }
 
     #[test]

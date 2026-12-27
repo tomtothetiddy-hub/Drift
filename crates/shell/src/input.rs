@@ -974,7 +974,7 @@ impl App {
                     toggle(self, What::Start)
                 }
             }
-            Key::Capture => crate::snip::start(false),
+            Key::Capture => self.screenshot(false),
             Key::Search => toggle(self, What::Start),
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),

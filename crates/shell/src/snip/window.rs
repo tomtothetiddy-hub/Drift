@@ -13,7 +13,7 @@ impl Drop for Session {
         OPEN.store(false, Ordering::Release);
     }
 }
-pub fn start(from_panel: bool) {
+pub fn start(from_panel: bool, style: Style, sound_on: bool) {
     if OPEN.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -23,7 +23,7 @@ pub fn start(from_panel: bool) {
         if from_panel {
             std::thread::sleep(std::time::Duration::from_millis(350));
         }
-        if let Err(e) = capture() {
+        if let Err(e) = capture(style, sound_on) {
             crate::install::failed(&e);
         }
     }) {
@@ -70,7 +70,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
     }
 }
 
-fn capture() -> Result<()> {
+fn capture(style: Style, sound_on: bool) -> Result<()> {
     let (mut editor, window) = unsafe {
         let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
         let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -87,7 +87,7 @@ fn capture() -> Result<()> {
         let monitor = area(r.left - left, r.top - top, r.right - r.left, r.bottom - r.top);
         let (mut dpi, mut dy) = (96, 96);
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
-        let mut editor = Editor::new(image, monitor, dpi as f32 / 96.)?;
+        let mut editor = Editor::new(image, monitor, dpi as f32 / 96., style)?;
         editor.render();
         let instance = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance, lpszClassName: CLASS, ..Default::default() };
@@ -111,8 +111,10 @@ fn capture() -> Result<()> {
         if let clipboard::Clip::Image(p) = pixels {
             let image = std::sync::Arc::new(p);
             if copied {
-                sound::play();
-                preview::show(image.clone());
+                if sound_on {
+                    sound::play();
+                }
+                preview::show(image.clone(), style);
             }
             if save {
                 save_as(&image)?;
@@ -132,6 +134,22 @@ fn run(h: HWND, editor: &mut Editor) -> Result<Option<Area>> {
         let hand = LoadCursorW(None, IDC_HAND)?;
         let moving = LoadCursorW(None, IDC_SIZEALL)?;
         let mut high = None;
+        let mut animating = false;
+        let mut animate = |editor: &mut Editor| -> Result<()> {
+            let active = editor.bar.tick(Instant::now(), editor.tool, editor.hover) && !editor.hidden && !editor.dragging();
+            if active != animating {
+                if active {
+                    if SetTimer(Some(h), 1, 16, None) == 0 {
+                        return Err(Error::from_thread());
+                    }
+                } else {
+                    let _ = KillTimer(Some(h), 1);
+                }
+                animating = active;
+            }
+            Ok(())
+        };
+        animate(editor)?;
         SetCursor(Some(cross));
         loop {
             let ret = GetMessageW(&mut msg, None, 0, 0).0;
@@ -144,6 +162,10 @@ fn run(h: HWND, editor: &mut Editor) -> Result<Option<Area>> {
             let raw = msg.lParam.0;
             let p = POINT { x: (raw as i16 as i32).clamp(0, editor.image.bounds.w), y: ((raw >> 16) as i16 as i32).clamp(0, editor.image.bounds.h) };
             let outcome = match msg.message {
+                WM_TIMER if msg.wParam.0 == 1 => {
+                    editor.invalidate(editor.bar.bounds);
+                    Outcome::Continue
+                }
                 WM_LBUTTONDOWN => {
                     let result = editor.press(p, crate::win::held(VK_CONTROL));
                     if editor.dragging() {
@@ -203,6 +225,7 @@ fn run(h: HWND, editor: &mut Editor) -> Result<Option<Area>> {
                 Outcome::Copy(r) => return Ok(Some(r)),
                 Outcome::Continue => {}
             }
+            animate(editor)?;
             let r = editor.render();
             if r.valid() {
                 let _ = InvalidateRect(Some(h), Some(&r.rect()), false);

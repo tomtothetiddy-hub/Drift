@@ -355,7 +355,7 @@ impl App {
             }
             Act::Capture => {
                 self.close(true);
-                crate::snip::start(true);
+                self.screenshot(true);
             }
             Act::Reveal(p) => {
                 self.expect();

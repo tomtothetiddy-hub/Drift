@@ -134,6 +134,30 @@ pub struct Run {
     pub screens: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Game {
+    Borderless,
+    Exclusive,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Shortcuts {
+    capture: bool,
+    win: bool,
+    alt_tab: bool,
+    volume: bool,
+    clips: bool,
+}
+
+fn shortcuts(cfg: &Config, run: Run, game: Option<Game>) -> Shortcuts {
+    if run.trial || run.hands_off || game == Some(Game::Exclusive) {
+        return Shortcuts::default();
+    }
+    let g = &cfg.general;
+    let desktop = game.is_none();
+    Shortcuts { capture: g.print_screen, win: desktop && g.win_key, alt_tab: desktop && g.alt_tab, volume: desktop && g.media_keys, clips: desktop && g.clips_key && cfg.feeds.clipboard }
+}
+
 pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
@@ -182,7 +206,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
-    pub game: bool,
+    pub game: Option<Game>,
     visible: bool,
     listening: bool,
     used: (String, i64),
@@ -282,7 +306,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
-            game: false,
+            game: None,
             visible: true,
             listening: false,
             used: (String::new(), util::now()),
@@ -446,7 +470,7 @@ impl App {
 
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let bar = self.visible && self.game.is_none() && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -485,7 +509,7 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let dance = self.visible && self.game.is_none() && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         if dance != self.listening {
             self.listening = dance;
             if dance {
@@ -831,7 +855,12 @@ impl App {
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
-            Msg::Key(k) => self.key(k),
+            // A shortcut may already be in the queue when a game takes focus.
+            Msg::Key(k) => {
+                if self.game.is_none() || (self.game == Some(Game::Borderless) && k == keys::Key::Capture) {
+                    self.key(k);
+                }
+            }
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -1079,6 +1108,12 @@ impl App {
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
     }
+    pub fn screenshot(&self, from_panel: bool) {
+        let general = &self.st.cfg.general;
+        let style = crate::snip::Style { pal: self.st.pal, motion: self.motion, solid: self.solid(), size: general.size.factor() };
+        crate::snip::start(from_panel, style, general.screenshot_sound);
+    }
+
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
@@ -1165,22 +1200,25 @@ impl App {
         self.look_around();
     }
 
-    /// Hide the taskbar, take the keys: whatever the settings say.
-    pub fn take_over(&mut self) {
-        let g = &self.st.cfg.general;
-        let on = !self.run.trial;
-        keys::PRINT_SCREEN.store(on && g.print_screen, Relaxed);
-        keys::WIN.store(on && g.win_key, Relaxed);
-        keys::ALT_TAB.store(on && g.alt_tab, Relaxed);
-        keys::VOLUME.store(on && g.media_keys, Relaxed);
-        // The list of Windows does the job when ours has nothing to show.
-        let clips = g.clips_key && self.st.cfg.feeds.clipboard;
-        keys::CLIPS.store(on && clips, Relaxed);
-        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || g.print_screen || clips) {
+    fn update_shortcuts(&self) {
+        let enabled = shortcuts(&self.st.cfg, self.run, self.game);
+        keys::PRINT_SCREEN.store(enabled.capture, Relaxed);
+        keys::WIN.store(enabled.win, Relaxed);
+        keys::ALT_TAB.store(enabled.alt_tab, Relaxed);
+        keys::VOLUME.store(enabled.volume, Relaxed);
+        keys::CLIPS.store(enabled.clips, Relaxed);
+        if enabled != Shortcuts::default() {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
         }
+    }
+
+    /// Hide the taskbar, take the keys: whatever the settings say.
+    pub fn take_over(&mut self) {
+        self.update_shortcuts();
+        let g = &self.st.cfg.general;
+        let on = !self.run.trial;
         if on && g.replace_taskbar {
             taskbar::hide();
             self.after(Tick::Cover, 500);
@@ -1286,7 +1324,7 @@ impl App {
         }
     }
 
-    /// Step aside on screens where something covers everything; let go of the keys during games.
+    /// Step aside on covered screens. Only borderless games can keep the screenshot shortcuts.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
@@ -1302,21 +1340,27 @@ impl App {
                 covered.push(s.m.id);
             }
         }
-        let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
+        let game = if !self.st.cfg.games.step_aside || covered.is_empty() {
+            None
+        } else if wins::game_running() {
+            // Windows reports exclusive Direct3D separately, even for a known game.
+            Some(Game::Exclusive)
+        } else {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
-            wins::fullscreen(front).is_some() && known || wins::game_running()
+            (known && wins::fullscreen(front).is_some()).then_some(Game::Borderless)
         };
         if game != self.game {
             self.game = game;
-            if game {
+            if game.is_some() {
+                self.end_switch();
                 self.close(false);
-                keys::stop();
+                self.update_shortcuts();
             } else {
                 self.take_over();
             }
             for s in &self.screens {
-                s.vanish(game);
+                s.vanish(game.is_some());
             }
             self.dirty |= topic::CLOCK;
         }
@@ -1858,8 +1902,11 @@ impl App {
             let g = &c.general;
             (g.replace_taskbar, g.win_key, g.print_screen, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
         };
-        if g(&was) != g(&now) {
+        let takeover_changed = g(&was) != g(&now);
+        if takeover_changed {
             self.take_over();
+        }
+        if takeover_changed || was.games != now.games {
             self.look_around();
         }
         if was.home.notifications != now.home.notifications {
@@ -1973,4 +2020,26 @@ pub fn start(run: Run) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borderless_games_keep_only_opted_in_screenshots() {
+        let mut cfg = Config::default();
+        cfg.general.win_key = true;
+        cfg.general.alt_tab = true;
+        cfg.general.clips_key = true;
+        cfg.feeds.clipboard = true;
+        cfg.general.media_keys = true;
+        let run = Run::default();
+        assert_eq!(shortcuts(&cfg, run, Some(Game::Borderless)), Shortcuts::default());
+        cfg.general.print_screen = true;
+        assert_eq!(shortcuts(&cfg, run, Some(Game::Borderless)), Shortcuts { capture: true, ..Default::default() });
+        assert_eq!(shortcuts(&cfg, run, Some(Game::Exclusive)), Shortcuts::default());
+        assert_eq!(shortcuts(&cfg, Run { trial: true, ..run }, Some(Game::Borderless)), Shortcuts::default());
+        assert_eq!(shortcuts(&cfg, run, None), Shortcuts { capture: true, win: true, alt_tab: true, volume: true, clips: true });
+    }
 }
